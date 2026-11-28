@@ -1,0 +1,47 @@
+# Usato sia dal dev container (servizio `dev`) sia, in futuro, per avviare il
+# robot in produzione (servizio `robot`, profilo "robot").
+name: ${COMPOSE_PROJECT_NAME:-pasqualo}
+
+x-common: &common
+  image: pasqualo/dev:jazzy
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      USER_UID: ${USER_UID:-1000}
+      USER_GID: ${USER_GID:-1000}
+      HOST_GPIO_GID: ${HOST_GPIO_GID:-993}
+      HOST_I2C_GID: ${HOST_I2C_GID:-994}
+      HOST_SPI_GID: ${HOST_SPI_GID:-995}
+      HOST_RENDER_GID: ${HOST_RENDER_GID:-105}
+      HOST_INPUT_GID: ${HOST_INPUT_GID:-102}
+  # rete/IPC dell'host: DDS (discovery + shared memory) senza NAT
+  network_mode: host
+  ipc: host
+  # accesso a UART, I2C, GPIO, /dev/hailo0, camera (media/video/dma_heap), audio
+  privileged: true
+  environment:
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+    COLCON_DEFAULTS_FILE: /ws/colcon_defaults.yaml
+  volumes:
+    - ..:/ws
+    - /dev:/dev
+    - /run/udev:/run/udev:ro                       # enumerazione camera per libcamera
+    - /run/user/${USER_UID:-1000}/pulse:/run/user/${USER_UID:-1000}/pulse  # audio via pipewire-pulse dell'host
+    - ${MODELS_DIR:-../models}:/models
+    - ccache:/home/dev/.ccache
+  restart: "no"
+
+services:
+  dev:
+    <<: *common
+    command: sleep infinity
+
+  robot:
+    <<: *common
+    profiles: ["robot"]
+    restart: unless-stopped
+    command: ros2 launch pasqualo_bringup robot.launch.py
+
+volumes:
+  ccache:

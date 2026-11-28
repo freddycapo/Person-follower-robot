@@ -1,0 +1,3 @@
+[submodule "src/pasqualo_hub/third_party/uart-lib"]
+	path = src/pasqualo_hub/third_party/uart-lib
+	url = https://github.com/freddycapo/uart-lib.git

@@ -1,0 +1,27 @@
+# Controller PS5 (DualSense) via Bluetooth con joy/game_controller_node.
+# Per controllare gli indici: `ros2 topic echo /joy` e muovi stick/bottoni.
+
+game_controller_node:
+  ros__parameters:
+    device_id: 0              # primo game controller trovato da SDL
+    deadzone: 0.05
+    autorepeat_rate: 20.0     # ripubblica /joy anche se fermo: serve al timeout di head_teleop
+
+head_teleop:
+  ros__parameters:
+    axis_pan: 2               # stick destro X
+    axis_tilt: 3              # stick destro Y
+    invert_pan: false         # stick a sinistra = testa a sinistra
+    invert_tilt: false        # stick su = testa su
+    button_center: 3          # triangolo
+    button_turbo: 10          # R1
+    deadzone: 0.1
+    speed_deg_s: 60.0
+    turbo_speed_deg_s: 150.0
+    # tienili uguali (o più stretti) dei limiti in pasqualo_hub/config/hub.yaml
+    pan_min_deg: -40.0
+    pan_max_deg: 40.0
+    tilt_min_deg: -15.0
+    tilt_max_deg: 15.0
+    joy_timeout_s: 0.5
+    rate_hz: 50.0

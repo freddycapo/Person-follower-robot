@@ -1,0 +1,11 @@
+build/
+install/
+log/
+models/*
+!models/.gitkeep
+docker/.env
+__pycache__/
+*.pyc
+.vscode/*.log
+build.log
+hailort.log

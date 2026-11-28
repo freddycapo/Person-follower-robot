@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>pasqualo_bringup</name>
+  <version>0.0.1</version>
+  <description>Launch e parametri di avvio del robot</description>
+  <maintainer email="todo@todo.todo">pasqualo team</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>pasqualo_description</exec_depend>
+  <exec_depend>pasqualo_hub</exec_depend>
+  <exec_depend>pasqualo_perception</exec_depend>
+  <exec_depend>pasqualo_voice</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
