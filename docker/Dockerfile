@@ -66,40 +66,6 @@ RUN meson setup build --buildtype=release --prefix=/usr/local \
  && DESTDIR=/staging ninja -C build install
 
 # -----------------------------------------------------------------------------
-# Stack voce in C++: llama.cpp (LLM), whisper.cpp (STT), ONNX Runtime (wake
-# word + TTS Piper/Kokoro). llama.cpp e whisper.cpp hanno ciascuno la propria
-# copia di ggml, quindi stanno in prefix separati: usali in nodi (processi)
-# diversi, non linkarli nello stesso eseguibile.
-FROM base AS voice-build
-ARG LLAMA_CPP_REF=v0.9.0
-ARG WHISPER_CPP_REF=v1.9.5
-ARG ONNXRUNTIME_VERSION=1.31.1
-RUN git clone --depth 1 --branch ${LLAMA_CPP_REF} https://github.com/ggml-org/llama.cpp.git /src/llama.cpp \
- && cmake -S /src/llama.cpp -B /src/llama.cpp/build -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/llama.cpp \
-        -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=ON -DLLAMA_CURL=OFF \
-        -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
-        -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib' \
- && cmake --build /src/llama.cpp/build -j"$(nproc)" \
- && DESTDIR=/staging cmake --install /src/llama.cpp/build
-RUN git clone --depth 1 --branch ${WHISPER_CPP_REF} https://github.com/ggml-org/whisper.cpp.git /src/whisper.cpp \
- && cmake -S /src/whisper.cpp -B /src/whisper.cpp/build -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/whisper.cpp \
-        -DGGML_NATIVE=ON -DBUILD_SHARED_LIBS=ON \
-        -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_SDL2=OFF \
-        -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib' \
- && cmake --build /src/whisper.cpp/build -j"$(nproc)" \
- && DESTDIR=/staging cmake --install /src/whisper.cpp/build \
- && mkdir -p /staging/opt/whisper.cpp/models \
- && cp /src/whisper.cpp/models/download-ggml-model.sh /staging/opt/whisper.cpp/models/
-RUN mkdir -p /staging/opt/onnxruntime \
- && curl -fsSL https://github.com/microsoft/onnxruntime/releases/download/v${ONNXRUNTIME_VERSION}/onnxruntime-linux-aarch64-${ONNXRUNTIME_VERSION}.tgz \
-    | tar -xz --strip-components=1 -C /staging/opt/onnxruntime \
- # la config CMake del tarball cerca le librerie in lib64/ e gli header in include/onnxruntime/
- && ln -s lib /staging/opt/onnxruntime/lib64 \
- && ln -s . /staging/opt/onnxruntime/include/onnxruntime
-
-# -----------------------------------------------------------------------------
 FROM base AS dev
 ARG ROS_DISTRO
 ARG USERNAME=dev
@@ -110,7 +76,6 @@ ARG HOST_GPIO_GID=993
 ARG HOST_I2C_GID=994
 ARG HOST_SPI_GID=995
 ARG HOST_RENDER_GID=105
-ARG HOST_INPUT_GID=102
 
 # --- pacchetti di sistema + ROS ----------------------------------------------
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -124,20 +89,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         # hardware / bus (C++: termios per la UART, libgpiod C++, i2c-dev)
         libgpiod-dev gpiod libi2c-dev i2c-tools picocom minicom \
         usbutils pciutils v4l-utils \
-        # audio (C++: ALSA, libsndfile, espeak-ng per la fonemizzazione di Piper)
-        libasound2-dev alsa-utils libasound2-plugins pulseaudio-utils \
-        libsndfile1-dev libespeak-ng-dev espeak-ng-data libsamplerate0-dev ffmpeg \
         # vision
         libopencv-dev python3-opencv python3-numpy \
         gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-        gstreamer1.0-plugins-bad gstreamer1.0-libav \
+        gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg \
         # runtime di libcamera (compilata nello stage dedicato)
         python3-jinja2 python3-ply python3-yaml libyaml-0-2 libdw1 libunwind8 \
         libevent-2.1-7t64 libevent-pthreads-2.1-7t64 libgnutls30t64 libudev1 \
-        # ROS 2: navigazione, localizzazione, SLAM, controllo, percezione
+        # ROS 2: navigazione, localizzazione, controllo, percezione
         ros-${ROS_DISTRO}-navigation2 ros-${ROS_DISTRO}-nav2-bringup \
-        ros-${ROS_DISTRO}-robot-localization ros-${ROS_DISTRO}-slam-toolbox \
-        ros-${ROS_DISTRO}-rtabmap-ros \
+        ros-${ROS_DISTRO}-robot-localization \
         ros-${ROS_DISTRO}-ros2-control ros-${ROS_DISTRO}-ros2-controllers \
         ros-${ROS_DISTRO}-xacro ros-${ROS_DISTRO}-robot-state-publisher \
         ros-${ROS_DISTRO}-joint-state-publisher \
@@ -171,36 +132,21 @@ RUN git clone --depth 1 --branch ${CAMERA_ROS_REF} https://github.com/christianr
  && colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release \
  && rm -rf build log
 
-# --- stack voce C++ (llama.cpp, whisper.cpp, onnxruntime) -------------------
-COPY --from=voice-build /staging/opt /opt
-# trovati da find_package() tramite CMAKE_PREFIX_PATH; strumenti CLI nel PATH
-ENV CMAKE_PREFIX_PATH=/opt/llama.cpp:/opt/whisper.cpp:/opt/onnxruntime \
-    onnxruntime_ROOT=/opt/onnxruntime \
-    PATH=/opt/llama.cpp/bin:/opt/whisper.cpp/bin:${PATH}
-RUN echo /opt/onnxruntime/lib > /etc/ld.so.conf.d/onnxruntime.conf && ldconfig
-
-# --- teleoperazione: controller PS5 via Bluetooth (joy / game_controller_node, SDL2)
-# (layer separato e in fondo per non invalidare la cache dei layer pesanti sopra)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ros-${ROS_DISTRO}-joy \
-    && rm -rf /var/lib/apt/lists/*
-
 # --- utente non-root con gli stessi gruppi device dell'host -------------------
-# input: /dev/input/event* (controller PS5) è root:input 660 sull'host
 RUN set -eux; \
     userdel -r ubuntu 2>/dev/null || true; \
     groupadd -g ${USER_GID} ${USERNAME}; \
     useradd -m -s /bin/bash -u ${USER_UID} -g ${USER_GID} ${USERNAME}; \
-    for g in gpio:${HOST_GPIO_GID} i2c:${HOST_I2C_GID} spi:${HOST_SPI_GID} hostrender:${HOST_RENDER_GID} hostinput:${HOST_INPUT_GID}; do \
+    for g in gpio:${HOST_GPIO_GID} i2c:${HOST_I2C_GID} spi:${HOST_SPI_GID} hostrender:${HOST_RENDER_GID}; do \
         name=${g%%:*}; gid=${g##*:}; \
         getent group ${gid} >/dev/null || groupadd -g ${gid} ${name}; \
         usermod -aG $(getent group ${gid} | cut -d: -f1) ${USERNAME}; \
     done; \
-    usermod -aG dialout,audio,video,plugdev ${USERNAME}; \
+    usermod -aG dialout,video,plugdev ${USERNAME}; \
     echo "${USERNAME} ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME}; \
     chmod 0440 /etc/sudoers.d/${USERNAME}; \
-    # il volume ccache viene inizializzato da questa cartella: deve essere già dell'utente
-    install -d -o ${USERNAME} -g ${USERNAME} /home/${USERNAME}/.ccache
+    # i volumi ccache e claude vengono inizializzati da queste cartelle: devono essere già dell'utente
+    install -d -o ${USERNAME} -g ${USERNAME} /home/${USERNAME}/.ccache /home/${USERNAME}/.claude
 
 COPY ros_entrypoint.sh /ros_entrypoint.sh
 COPY bashrc.d/ /etc/pasqualo/bashrc.d/
@@ -211,8 +157,7 @@ RUN chmod +x /ros_entrypoint.sh \
 
 ENV ROS_DISTRO=${ROS_DISTRO} \
     RMW_IMPLEMENTATION=rmw_cyclonedds_cpp \
-    CCACHE_DIR=/home/${USERNAME}/.ccache \
-    PULSE_SERVER=unix:/run/user/${USER_UID}/pulse/native
+    CCACHE_DIR=/home/${USERNAME}/.ccache
 
 USER ${USERNAME}
 WORKDIR /ws

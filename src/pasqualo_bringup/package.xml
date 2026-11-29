@@ -9,6 +9,7 @@
   <exec_depend>pasqualo_description</exec_depend>
   <exec_depend>pasqualo_hub</exec_depend>
   <exec_depend>pasqualo_perception</exec_depend>
-  <exec_depend>pasqualo_voice</exec_depend>
+  <exec_depend>pasqualo_control</exec_depend>
+  <exec_depend>camera_ros</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

@@ -14,11 +14,10 @@ x-common: &common
       HOST_I2C_GID: ${HOST_I2C_GID:-994}
       HOST_SPI_GID: ${HOST_SPI_GID:-995}
       HOST_RENDER_GID: ${HOST_RENDER_GID:-105}
-      HOST_INPUT_GID: ${HOST_INPUT_GID:-102}
   # rete/IPC dell'host: DDS (discovery + shared memory) senza NAT
   network_mode: host
   ipc: host
-  # accesso a UART, I2C, GPIO, /dev/hailo0, camera (media/video/dma_heap), audio
+  # accesso a UART, I2C, GPIO, /dev/hailo0, camera (media/video/dma_heap)
   privileged: true
   environment:
     ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
@@ -27,9 +26,9 @@ x-common: &common
     - ..:/ws
     - /dev:/dev
     - /run/udev:/run/udev:ro                       # enumerazione camera per libcamera
-    - /run/user/${USER_UID:-1000}/pulse:/run/user/${USER_UID:-1000}/pulse  # audio via pipewire-pulse dell'host
     - ${MODELS_DIR:-../models}:/models
     - ccache:/home/dev/.ccache
+    - claude:/home/dev/.claude                     # Claude Code: chat, memoria, login (sopravvive ai rebuild)
   restart: "no"
 
 services:
@@ -45,3 +44,4 @@ services:
 
 volumes:
   ccache:
+  claude:

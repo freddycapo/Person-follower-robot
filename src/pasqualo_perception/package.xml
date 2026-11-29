@@ -3,7 +3,7 @@
 <package format="3">
   <name>pasqualo_perception</name>
   <version>0.0.1</version>
-  <description>Percezione su Hailo-8L (HailoRT C++) e camera IMX708 (libcamera)</description>
+  <description>Rilevamento e tracking della persona da seguire: camera IMX708 (camera_ros) + inferenza su Hailo-8L (HailoRT C++)</description>
   <maintainer email="todo@todo.todo">pasqualo team</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -15,6 +15,7 @@
   <depend>libopencv-dev</depend>
   <depend>image_transport</depend>
   <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_cmake_clang_format</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

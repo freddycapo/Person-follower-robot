@@ -1,7 +1,60 @@
 # Pasqualo
 
-Robot su Raspberry Pi 5 + AI HAT+ (Hailo-8L, 13 TOPS), ESP32 come hub hardware via UART,
-percezione/SLAM su ROS 2 e assistente vocale ("ehi pasqualo": wake word → STT → LLM → TTS).
+Robot **person follower** su Raspberry Pi 5 + AI HAT+ (Hailo-8L, 13 TOPS) e **STM32** per il controllo a basso livello.
+
+- **Pi 5 (ROS 2)**: percezione (camera + Hailo) e controllo ad alto livello. Decide quanta coppia chiedere a ogni ruota.
+- **STM32**: legge i sensori, chiude l'anello di coppia dei motori e manda la telemetria al Pi.
+- Pi e STM32 parlano via **UART** con [uart-lib](https://github.com/freddycapo/uart-lib), la stessa libreria su entrambi i lati.
+
+## Architettura
+
+```
+                      Raspberry Pi 5 (ROS 2 Jazzy, container)                               STM32
+ ┌────────────────────────────────────────────────────────────────────────────┐
+ │ camera_ros ──/image_raw──► pasqualo_perception ──/person/target──┐        │
+ │  (IMX708)                   (detection Hailo + tracking)          ▼        │
+ │                                                pasqualo_control           │
+ │                                     follower: target ──► v, ω desiderate  │
+ │                                     wheel controller: v, ω + stato ruote  │
+ │                                                       ──► coppie ruote    │
+ │                                                          │                │
+ │                                        /wheel/torque_cmd ▼                │
+ │   /imu, /wheel/states, /tof/*,  ◄──────── pasqualo_hub ──────── UART ─────┼──► anello di coppia motori
+ │   /battery, /diagnostics                 (unico proprietario      921600  │◄── encoder, IMU, ToF, batteria
+ │                                            della UART)                     │
+ └────────────────────────────────────────────────────────────────────────────┘
+```
+
+| Pacchetto | Ruolo | Stato |
+|---|---|---|
+| `pasqualo_hub` | Bridge UART ↔ STM32: telemetria → topic, `/wheel/torque_cmd` → frame. Conterrà `UartLink` (termios + framing uart-lib). | `UartLink` e `hub_node` da scrivere |
+| `pasqualo_perception` | Rileva e traccia la persona da seguire (HailoRT C++, HEF per **hailo8l**) e pubblica il target. | vuoto |
+| `pasqualo_control` | Controllo ad alto livello: follower (target → v, ω) e controllore ruote (→ coppie). | vuoto |
+| `pasqualo_description` | URDF/xacro: `base_link`, ruote, `camera_link`, `imu_link`, frame dei ToF. | vuoto |
+| `pasqualo_bringup` | `robot.launch.py`, che avvia tutto (usato dal servizio compose `robot`). | vuoto |
+
+Regole:
+- **Solo `hub_node` apre la UART.** Gli altri nodi parlano con l'STM32 solo tramite topic.
+- **Sicurezza:** l'STM32 azzera la coppia se non riceve comandi entro un timeout (watchdog). Anche `pasqualo_control`
+  pubblica coppia zero quando perde il target o i dati delle ruote.
+
+## Protocollo UART (uart-lib)
+
+Frame sulla linea: `COBS([msg_id][seq][payload][crc16 LE]) 0x00`. I messaggi sono definiti in un posto solo,
+`uart-msg.h` (macro `MSG_LIST`), e usati sia dal firmware sia dal Pi. Range degli ID:
+`0x01-0x3F` telemetria STM→Pi · `0x40-0x7F` comandi periodici Pi→STM · `0x80-0xBF` comandi one-shot con ACK · `0xF0-0xFF` sistema.
+
+Ci sono già `IMU` (0x01) e `SERVO` (0x40). Per il follower servono anche, per esempio, una richiesta di coppia per ruota
+(Pi→STM, periodica), lo stato delle ruote dagli encoder, i ToF, la batteria e un heartbeat.
+
+Per aggiungere un messaggio:
+1. Nel repo `uart-lib`: struct packed con `static_assert` sulla dimensione, poi una riga in `MSG_LIST`. Commit e push.
+2. Qui: `git -C src/pasqualo_hub/third_party/uart-lib pull`, poi committate il nuovo puntatore del submodule.
+3. Aggiungete il messaggio al dizionario `MSG` in `scripts/fake_board.py`.
+4. Aggiornate uart-lib anche nel firmware STM32.
+
+**Senza STM32:** `scripts/fake_board.py` crea una seriale finta in `/tmp/ttyFAKE` e stampa i frame decodificati.
+Lanciate il nodo che apre la UART con `port:=/tmp/ttyFAKE`.
 
 ## Ambiente di sviluppo
 
@@ -13,114 +66,58 @@ L'host (Raspberry Pi OS Bookworm) tiene solo kernel, driver e Docker.
 | Driver PCIe Hailo + firmware | host (`hailo-all` 4.20) | non si tocca dal container |
 | libhailort / `hailortcli` / `hailo_platform` | container, compilati da sorgente | **stessa versione del driver host** (`HAILORT_VERSION` nel Dockerfile) |
 | libcamera (fork Raspberry Pi, PiSP) + `camera_ros` | container | Ubuntu non ha il supporto camera per Pi 5 |
-| Nav2, slam_toolbox, RTAB-Map, robot_localization, ros2_control | container (apt) | |
-| Stack voce C++: llama.cpp, whisper.cpp, ONNX Runtime, espeak-ng | container, `/opt/{llama.cpp,whisper.cpp,onnxruntime}` | `find_package(llama/whisper/onnxruntime)` |
+| Nav2, robot_localization, ros2_control, vision_msgs | container (apt) | |
 
 ### Primo avvio
 
 1. Da VS Code sul PC: **Remote-SSH** sul Pi → apri `~/pasqualo` → *Dev Containers: Reopen in Container*.
    (In alternativa da terminale: `cd docker && docker compose up -d dev && docker compose exec dev bash`.)
-2. Il primo build dell'immagine richiede parecchio tempo (HailoRT, libcamera e llama.cpp si compilano).
+2. Dopo il clone: `git submodule update --init` (uart-lib).
 3. Dentro il container:
    ```bash
-   scripts/check_env.sh      # verifica ROS, Hailo, camera, UART, I2C, GPIO, audio, stack voce
+   scripts/check_env.sh      # verifica ROS, Hailo, camera, UART, I2C, GPIO, modelli
    cb                        # colcon build (colcon_defaults.yaml: RelWithDebInfo, ccache, compile_commands)
    ```
    Dopo `cb` viene generato `build/compile_commands.json` unificato: clangd lo usa per
-   autocompletamento, navigazione e clang-tidy. Formattazione con `.clang-format` (stile ROS 2) al salvataggio.
+   autocompletamento, navigazione e clang-tidy. Il codice viene formattato con `.clang-format` (stile ROS 2) al salvataggio.
 
-Alias utili nel container: `cb` (build), `cbp <pkg>` (build di un pacchetto), `ct` (test), `sws` (source del workspace).
+Alias nel container: `cb` (build), `cbp <pkg>` (build di un pacchetto), `ct` (test), `sws` (source del workspace).
 
 ### Configurazione per macchina: `docker/.env`
 
-Copiato da `docker/.env.example`. Contiene `ROS_DOMAIN_ID`, `MODELS_DIR` (montata in `/models`;
-sul Pi punta per ora a `~/voce_ai/models`), UID e GID dei gruppi device dell'host.
+Copiato da `docker/.env.example`. Contiene `ROS_DOMAIN_ID`, `MODELS_DIR` (montata in `/models`),
+UID e GID dei gruppi device dell'host.
 
 ## Struttura
 
 ```
 .devcontainer/          devcontainer.json (usa docker/compose.yaml, servizio "dev")
-docker/                 Dockerfile multi-stage, compose.yaml, requirements voce, entrypoint
+docker/                 Dockerfile multi-stage, compose.yaml, entrypoint, bashrc
 scripts/check_env.sh    diagnostica dell'ambiente
-scripts/fake_board.py   scheda finta su pseudo-seriale: decodifica e stampa i frame inviati da hub_node
-src/                    workspace ROS 2
-  pasqualo_bringup      launch e parametri (robot.launch.py usato dal servizio compose "robot")
-  pasqualo_description  URDF/xacro
-  pasqualo_hub          bridge UART ↔ ESP32 (motori DC, encoder, servo, 3 ToF, IMU, alimentazione/SoC, pulsante)
-  pasqualo_perception   inferenza su Hailo (HailoRT C++), camera (libcamera / camera_ros)
-  pasqualo_voice        wake word / STT / LLM / TTS → azioni (llama.cpp, whisper.cpp, onnxruntime)
-  pasqualo_teleop       teleoperazione con controller PS5 (per ora: testa pan/tilt)
-models/                 modelli (gitignored)
-firmware/               firmware ESP32 (PlatformIO, si compila/flasha dall'host)
+scripts/fake_board.py   STM32 finto su pseudo-seriale: decodifica e stampa i frame
+src/                    workspace ROS 2 (vedi Architettura)
+models/                 modelli .hef (gitignored)
+firmware/               firmware STM32 (PlatformIO, si compila e si flasha dall'host)
 ```
 
-## Testa pan/tilt con il controller PS5
-
-```
-game_controller_node --/joy--> head_teleop --/head/command--> hub_node --UART (uart-lib)--> scheda --> servo
-                                            (JointState, rad)           frame SERVO 0x40, ch 15 pan / 14 tilt
-```
-
-- **Protocollo**: [uart-lib](https://github.com/freddycapo/uart-lib) è un git submodule in
-  `src/pasqualo_hub/third_party/uart-lib` (dopo il clone: `git submodule update --init`). È la stessa libreria
-  del firmware, quindi i messaggi (`uart-msg.h`) sono definiti in un posto solo. Quando aggiungete un messaggio:
-  `git -C src/pasqualo_hub/third_party/uart-lib pull` e committate il nuovo puntatore del submodule.
-- **`hub_node`** è l'unico nodo che apre la UART. Riceve `/head/command` (`sensor_msgs/JointState`, nomi `head_pan`/`head_tilt`,
-  pan > 0 = sinistra, tilt > 0 = su), applica limiti/offset/inversione da `pasqualo_hub/config/hub.yaml` e
-  invia un frame solo quando un angolo cambia (max 50 Hz). Non invia niente prima del primo comando. Se la scheda non è collegata riprova ad aprire la porta ogni 2 s.
-- **Comandi**: stick destro = muove la testa (in velocità), **R1** = turbo, **triangolo** = testa al centro.
-  Mappatura e velocità in `pasqualo_teleop/config/ps5.yaml`.
-
-**Abbinare il controller (una volta, sull'host):** tieni premuti **PS + Create** finché la luce lampeggia, poi
-```bash
-bluetoothctl
-  scan on            # aspetta "Wireless Controller" e annota il MAC
-  pair <MAC>
-  trust <MAC>
-  connect <MAC>
-```
-Le volte successive basta premere PS. Controllo: `ls /dev/input/js*` sull'host.
-
-**Avvio (nel container):**
-```bash
-ros2 launch pasqualo_teleop head_teleop.launch.py                    # scheda vera su /dev/ttyAMA0
-ros2 launch pasqualo_teleop head_teleop.launch.py log_frames:=true   # + stampa ogni frame inviato
-```
-
-**Senza scheda:** in un terminale `scripts/fake_board.py`, in un altro
-`ros2 launch pasqualo_teleop head_teleop.launch.py port:=/tmp/ttyFAKE`. La scheda finta stampa i comandi SERVO decodificati.
-
-**Se gli assi sono invertiti o i bottoni non corrispondono**: `ros2 topic echo /joy`, poi correggi `invert_*`/`axis_*`/`button_*`
-in `ps5.yaml`. Se invece è il servo a girare al contrario, correggi `invert`/`offset_deg` in `hub.yaml`.
+Per aggiungere un nodo: ogni `CMakeLists.txt` ha già i `find_package` che servono e un blocco `add_executable`
+commentato da scommentare.
 
 ## Note hardware (verificate sul Pi)
 
-- **L'acceleratore è un Hailo-8L** (`Device Architecture: HAILO8L`): gli HEF vanno compilati/scaricati per `hailo8l`,
+- **L'acceleratore è un Hailo-8L** (`Device Architecture: HAILO8L`): gli HEF vanno compilati o scaricati per `hailo8l`,
   quelli per `hailo8` non girano.
-- **UART verso ESP32: `/dev/ttyAMA0`** (GPIO14 TX / GPIO15 RX, abilitata con `dtparam=uart0=on`).
+- **UART verso STM32: `/dev/ttyAMA0`** (GPIO14 TX / GPIO15 RX, abilitata con `dtparam=uart0=on`), 921600 8N1.
   `/dev/serial0` sul Pi 5 punta a `ttyAMA10`, che è il connettore di debug, non i pin GPIO. La console seriale non è attiva sulla UART0.
-- **Audio**: microfono USB in cattura, MAX98357A (I2S) in riproduzione. I numeri di scheda ALSA possono cambiare
-  al boot: usa i nomi, es. `plughw:CARD=Device` (mic) e `plughw:CARD=MAX98357A` (casse). Nel container è disponibile
-  anche il server pipewire-pulse dell'host (`PULSE_SERVER`), se è attiva una sessione utente.
 - **Camera**: IMX708 (Camera Module 3), via `camera_ros`.
-- **GPIO** (futuro pulsante soft-latch): libgpiod C++ (`gpiod.hpp`, v1.6; CLI `gpioinfo`/`gpioget`), chip `gpiochip0` (`pinctrl-rp1`).
-
-## Note C++
-
-- Ogni pacchetto C++ ha già nel `CMakeLists.txt` i `find_package` delle librerie che gli servono, con il target da linkare
-  in commento: per aggiungere un nodo basta scommentare il blocco `add_executable`.
-- **llama.cpp e whisper.cpp hanno ognuno la propria copia di ggml**: mettili in nodi (eseguibili) separati, ad esempio
-  `stt_node` e `llm_node`, e non linkarli insieme. Con ROS è comunque la separazione naturale.
-- Modelli: whisper.cpp usa modelli `ggml-*.bin` (`/opt/whisper.cpp/models/download-ggml-model.sh small`), llama.cpp usa i `.gguf`
-  che hai già. Piper e Kokoro sono `.onnx` e girano con ONNX Runtime; Piper richiede espeak-ng per i fonemi.
-- Python resta nel container solo per gli strumenti ROS (launch file, `ros2` CLI).
+- **GPIO**: libgpiod C++ (`gpiod.hpp`, v1.6; CLI `gpioinfo`/`gpioget`), chip `gpiochip0` (`pinctrl-rp1`).
 
 ## Manutenzione
 
 - **Aggiornamento di HailoRT sull'host** (`apt upgrade` di `hailo-all`): aggiorna `HAILORT_VERSION` nel Dockerfile
-  alla nuova versione e ricostruisci l'immagine. `check_env.sh` segnala la discrepanza.
+  e la versione in `find_package(HailoRT ... EXACT)` di `pasqualo_perception`, poi ricostruisci l'immagine. `check_env.sh` segnala la discrepanza.
 - **Rebuild dell'immagine**: VS Code → *Dev Containers: Rebuild Container*, oppure `docker compose -f docker/compose.yaml build dev`.
 - **DDS**: `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp` e rete host. Per vedere i topic da un PC (RViz/Foxglove)
   usa lo stesso `ROS_DOMAIN_ID`, oppure `foxglove_bridge` dal container.
 - **Produzione**: `docker compose -f docker/compose.yaml --profile robot up -d robot` avvia `pasqualo_bringup/robot.launch.py`
-  con riavvio automatico.
+  con riavvio automatico. Il workspace va prima compilato (`cb`) nel container dev.

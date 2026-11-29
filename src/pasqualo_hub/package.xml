@@ -3,21 +3,18 @@
 <package format="3">
   <name>pasqualo_hub</name>
   <version>0.0.1</version>
-  <description>Bridge UART verso l'ESP32 hub: motori DC, encoder, servo, 3 ToF, IMU, alimentazione/SoC, pulsante soft-latch</description>
+  <description>Bridge UART (uart-lib) verso l'STM32: telemetria sensori -> topic ROS, richieste di coppia -> STM32</description>
   <maintainer email="todo@todo.todo">pasqualo team</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend>
-  <depend>rclcpp_lifecycle</depend>
   <depend>std_msgs</depend>
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
-  <depend>nav_msgs</depend>
-  <depend>diagnostic_msgs</depend>
   <depend>diagnostic_updater</depend>
-  <depend>tf2_ros</depend>
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_cmake_clang_format</test_depend>
   <test_depend>ament_lint_common</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>
