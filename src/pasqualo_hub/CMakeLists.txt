@@ -26,6 +26,11 @@ add_library(uart_lib STATIC
 target_include_directories(uart_lib PUBLIC ${UART_LIB_DIR}/include)
 set_target_properties(uart_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+
+add_executable(uart_dump src/uart_dump.cpp)
+target_link_libraries(uart_dump uart_lib)
+install(TARGETS uart_dump DESTINATION lib/${PROJECT_NAME})
+
 # --- UartLink: seriale termios + framing (trasporto, nessuna logica robot) ----
 # da scrivere: quando c'è, scommentare qui e il test in fondo.
 # add_library(uart_link STATIC src/uart_link.cpp)
@@ -60,7 +65,7 @@ if(BUILD_TESTING)
   # AMENT_LINT_AUTO_FILE_EXCLUDE: lo tolgo e lo chiamo solo sulle nostre cartelle
   list(REMOVE_ITEM AMENT_EXTENSIONS_ament_lint_auto
     "ament_cmake_clang_format:ament_cmake_clang_format_lint_hook.cmake")
-  file(GLOB_RECURSE _own_sources CONFIGURE_DEPENDS
+  file(GLOB_RECURSE _own_sources
     src/*.c src/*.cpp include/*.h include/*.hpp test/*.c test/*.cpp test/*.hpp)
   if(_own_sources)  # senza file ament_clang_format fallisce con "No files found"
     ament_clang_format(src include test)
