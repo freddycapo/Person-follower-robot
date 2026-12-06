@@ -13,8 +13,7 @@ find_package(sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(diagnostic_updater REQUIRED)
 
-# --- uart-lib (git submodule, C puro: framing COBS + CRC16 + messaggi) --------
-# Stessa libreria del firmware STM32: i messaggi sono definiti solo in uart-msg.h.
+# uart-lib
 set(UART_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/uart-lib)
 if(NOT EXISTS ${UART_LIB_DIR}/include/frame.h)
   message(FATAL_ERROR "uart-lib mancante: esegui 'git submodule update --init' nella root del repo")
@@ -26,23 +25,16 @@ add_library(uart_lib STATIC
 target_include_directories(uart_lib PUBLIC ${UART_LIB_DIR}/include)
 set_target_properties(uart_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# UartLink
+add_library(uart_link STATIC src/uart_link.cpp)
+target_include_directories(uart_link PUBLIC include)
+target_link_libraries(uart_link PUBLIC uart_lib)
 
+# uart_dump
 add_executable(uart_dump src/uart_dump.cpp)
-target_link_libraries(uart_dump uart_lib)
+target_link_libraries(uart_dump uart_link)
 install(TARGETS uart_dump DESTINATION lib/${PROJECT_NAME})
 
-# --- UartLink: seriale termios + framing (trasporto, nessuna logica robot) ----
-# da scrivere: quando c'è, scommentare qui e il test in fondo.
-# add_library(uart_link STATIC src/uart_link.cpp)
-# target_include_directories(uart_link PUBLIC include)
-# target_link_libraries(uart_link PUBLIC uart_lib)
-
-# --- nodi ----------------------------------------------------------------------
-# hub_node: unico proprietario della UART verso l'STM32 (vedi README).
-# add_executable(hub_node src/hub_node.cpp)
-# target_link_libraries(hub_node uart_link rclcpp::rclcpp
-#   ${sensor_msgs_TARGETS} ${geometry_msgs_TARGETS} diagnostic_updater::diagnostic_updater)
-# install(TARGETS hub_node DESTINATION lib/${PROJECT_NAME})
 
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
@@ -71,10 +63,7 @@ if(BUILD_TESTING)
     ament_clang_format(src include test)
   endif()
 
-  # test di UartLink (da scrivere):
-  # find_package(ament_cmake_gtest REQUIRED)
-  # ament_add_gtest(test_uart_link test/test_uart_link.cpp)
-  # target_link_libraries(test_uart_link uart_link util)
+
 endif()
 
 ament_package()
